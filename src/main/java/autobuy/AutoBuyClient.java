@@ -22,14 +22,23 @@ import org.lwjgl.glfw.GLFW;
 
 import java.io.*;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class AutoBuyClient implements ClientModInitializer {
+    public static final int SLOTS = 5;
+
     public static boolean enabled = false;
-    public static double maxPrice = 1_000_000;
-    public static String filter = "";
+    // Each slot = one item to hunt for. A blank name means the slot is unused.
+    public static String[] filters = new String[SLOTS];
+    public static double[] maxPrices = new double[SLOTS];
+
+    static {
+        Arrays.fill(filters, "");
+        Arrays.fill(maxPrices, 1_000_000);
+    }
 
     private static final Pattern LISTED = Pattern.compile(
             "listed\\s+(\\d+)x\\s+(.+?)\\s+for\\s+\\$([\\d,\\.]+)\\s*([kKmMbB])?",
@@ -78,7 +87,7 @@ public class AutoBuyClient implements ClientModInitializer {
         Matcher m = LISTED.matcher(msg.getString());
         if (!m.find()) return;
 
-        String name = m.group(2);
+        String name = m.group(2).toLowerCase();
         double price;
         try {
             price = Double.parseDouble(m.group(3).replace(",", ""));
@@ -94,8 +103,17 @@ public class AutoBuyClient implements ClientModInitializer {
             }
         }
 
-        if (price > maxPrice) return;
-        if (!filter.isBlank() && !name.toLowerCase().contains(filter.toLowerCase().trim())) return;
+        // Check every slot: name must match AND price must be at/under that slot's max
+        boolean match = false;
+        for (int i = 0; i < SLOTS; i++) {
+            String f = filters[i] == null ? "" : filters[i].toLowerCase().trim();
+            if (f.isEmpty()) continue;
+            if (name.contains(f) && price <= maxPrices[i]) {
+                match = true;
+                break;
+            }
+        }
+        if (!match) return;
 
         ClickEvent ce = findClick(msg);
         if (ce == null || ce.getAction() != ClickEvent.Action.RUN_COMMAND) return;
@@ -153,8 +171,10 @@ public class AutoBuyClient implements ClientModInitializer {
     public static void save() {
         Properties p = new Properties();
         p.setProperty("enabled", String.valueOf(enabled));
-        p.setProperty("maxPrice", String.valueOf(maxPrice));
-        p.setProperty("filter", filter);
+        for (int i = 0; i < SLOTS; i++) {
+            p.setProperty("filter" + i, filters[i] == null ? "" : filters[i]);
+            p.setProperty("price" + i, String.valueOf((long) maxPrices[i]));
+        }
         try (OutputStream o = new FileOutputStream(cfgPath().toFile())) {
             p.store(o, "Auto Buy");
         } catch (IOException ignored) {}
@@ -167,8 +187,23 @@ public class AutoBuyClient implements ClientModInitializer {
         try (InputStream i = new FileInputStream(f)) {
             p.load(i);
             enabled = Boolean.parseBoolean(p.getProperty("enabled", "false"));
-            maxPrice = Double.parseDouble(p.getProperty("maxPrice", "1000000"));
-            filter = p.getProperty("filter", "");
+
+            // migrate the old single-item config into slot 1
+            if (p.getProperty("filter0") == null && p.getProperty("filter") != null) {
+                filters[0] = p.getProperty("filter", "");
+                try { maxPrices[0] = Double.parseDouble(p.getProperty("maxPrice", "1000000")); }
+                catch (NumberFormatException ignored) {}
+            }
+
+            for (int s = 0; s < SLOTS; s++) {
+                String fl = p.getProperty("filter" + s);
+                if (fl != null) filters[s] = fl;
+                String pr = p.getProperty("price" + s);
+                if (pr != null) {
+                    try { maxPrices[s] = Double.parseDouble(pr); }
+                    catch (NumberFormatException ignored) {}
+                }
+            }
         } catch (Exception ignored) {}
     }
 }

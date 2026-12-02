@@ -8,7 +8,8 @@ import net.minecraft.text.Text;
 
 public class ConfigScreen extends Screen {
     private final Screen parent;
-    private TextFieldWidget priceField, filterField;
+    private final TextFieldWidget[] nameFields = new TextFieldWidget[AutoBuyClient.SLOTS];
+    private final TextFieldWidget[] priceFields = new TextFieldWidget[AutoBuyClient.SLOTS];
 
     public ConfigScreen(Screen parent) {
         super(Text.literal("Auto Buy"));
@@ -22,42 +23,56 @@ public class ConfigScreen extends Screen {
     @Override
     protected void init() {
         int cx = width / 2;
+        int top = 52;
+        int step = 24;
 
-        priceField = new TextFieldWidget(textRenderer, cx - 100, 60, 200, 20, Text.empty());
-        priceField.setMaxLength(20);
-        priceField.setText(String.valueOf((long) AutoBuyClient.maxPrice));
-        addDrawableChild(priceField);
+        for (int i = 0; i < AutoBuyClient.SLOTS; i++) {
+            int y = top + i * step;
 
-        filterField = new TextFieldWidget(textRenderer, cx - 100, 105, 200, 20, Text.empty());
-        filterField.setMaxLength(64);
-        filterField.setText(AutoBuyClient.filter);
-        addDrawableChild(filterField);
+            TextFieldWidget nf = new TextFieldWidget(textRenderer, cx - 125, y, 155, 20, Text.empty());
+            nf.setMaxLength(64);
+            nf.setText(AutoBuyClient.filters[i] == null ? "" : AutoBuyClient.filters[i]);
+            nameFields[i] = nf;
+            addDrawableChild(nf);
+
+            TextFieldWidget pf = new TextFieldWidget(textRenderer, cx + 35, y, 90, 20, Text.empty());
+            pf.setMaxLength(20);
+            pf.setText(String.valueOf((long) AutoBuyClient.maxPrices[i]));
+            priceFields[i] = pf;
+            addDrawableChild(pf);
+        }
+
+        int by = top + AutoBuyClient.SLOTS * step + 6;
 
         addDrawableChild(ButtonWidget.builder(toggleLabel(), b -> {
             AutoBuyClient.enabled = !AutoBuyClient.enabled;
             b.setMessage(toggleLabel());
-        }).dimensions(cx - 100, 140, 200, 20).build());
+        }).dimensions(cx - 100, by, 200, 20).build());
 
         addDrawableChild(ButtonWidget.builder(Text.literal("Save & Close"), b -> {
             apply();
             close();
-        }).dimensions(cx - 100, 170, 200, 20).build());
+        }).dimensions(cx - 100, by + 24, 200, 20).build());
     }
 
     private void apply() {
-        try {
-            AutoBuyClient.maxPrice = Double.parseDouble(priceField.getText().replace(",", "").trim());
-        } catch (NumberFormatException ignored) {}
-        AutoBuyClient.filter = filterField.getText();
+        for (int i = 0; i < AutoBuyClient.SLOTS; i++) {
+            AutoBuyClient.filters[i] = nameFields[i].getText().trim();
+            try {
+                AutoBuyClient.maxPrices[i] = Double.parseDouble(
+                        priceFields[i].getText().replace(",", "").replace("$", "").trim());
+            } catch (NumberFormatException ignored) {}
+        }
         AutoBuyClient.save();
     }
 
     @Override
     public void render(DrawContext ctx, int mx, int my, float delta) {
         super.render(ctx, mx, my, delta);
-        ctx.drawCenteredTextWithShadow(textRenderer, "Auto Buy Settings", width / 2, 25, 0xFFFFFF);
-        ctx.drawTextWithShadow(textRenderer, "Max price ($)", width / 2 - 100, 49, 0xAAAAAA);
-        ctx.drawTextWithShadow(textRenderer, "Name filter (blank = any)", width / 2 - 100, 94, 0xAAAAAA);
+        int cx = width / 2;
+        ctx.drawCenteredTextWithShadow(textRenderer, "Auto Buy Settings", cx, 14, 0xFFFFFF);
+        ctx.drawTextWithShadow(textRenderer, "Item name contains (blank = unused)", cx - 125, 38, 0xAAAAAA);
+        ctx.drawTextWithShadow(textRenderer, "Max $", cx + 35, 38, 0xAAAAAA);
     }
 
     @Override
