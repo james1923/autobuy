@@ -1,0 +1,174 @@
+package autobuy;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.ingame.HandledScreen;
+import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.ClickableWidget;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
+import net.minecraft.item.ItemStack;
+import net.minecraft.screen.slot.Slot;
+import net.minecraft.screen.slot.SlotActionType;
+import net.minecraft.text.ClickEvent;
+import net.minecraft.text.Text;
+import org.lwjgl.glfw.GLFW;
+
+import java.io.*;
+import java.nio.file.Path;
+import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class AutoBuyClient implements ClientModInitializer {
+    public static boolean enabled = false;
+    public static double maxPrice = 1_000_000;
+    public static String filter = "";
+
+    private static final Pattern LISTED = Pattern.compile(
+            "listed\\s+(\\d+)x\\s+(.+?)\\s+for\\s+\\$([\\d,\\.]+)\\s*([kKmMbB])?",
+            Pattern.CASE_INSENSITIVE);
+
+    private static KeyBinding openKey;
+    private static int pending = 0;   // ticks left to wait for confirm screen
+    private static int waited = 0;    // ticks a screen has been open while pending
+    private static long lastBuyMs = 0;
+
+    @Override
+    public void onInitializeClient() {
+        load();
+
+        openKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "Open Auto Buy settings", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_K, "Auto Buy"));
+
+        ClientReceiveMessageEvents.GAME.register((msg, overlay) -> {
+            if (!overlay) onMessage(msg);
+        });
+
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (openKey.wasPressed()) {
+                client.setScreen(new ConfigScreen(client.currentScreen));
+            }
+            if (pending > 0) {
+                pending--;
+                if (client.currentScreen != null && !(client.currentScreen instanceof ConfigScreen)) {
+                    waited++;
+                    if (waited >= 3 && tryConfirm(client)) {
+                        pending = 0;
+                        waited = 0;
+                    }
+                }
+                if (pending == 0) waited = 0;
+            }
+        });
+    }
+
+    private static void onMessage(Text msg) {
+        if (!enabled) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.player == null) return;
+        if (System.currentTimeMillis() - lastBuyMs < 1500) return; // cooldown
+
+        Matcher m = LISTED.matcher(msg.getString());
+        if (!m.find()) return;
+
+        String name = m.group(2);
+        double price;
+        try {
+            price = Double.parseDouble(m.group(3).replace(",", ""));
+        } catch (NumberFormatException e) {
+            return;
+        }
+        String suffix = m.group(4);
+        if (suffix != null) {
+            switch (suffix.toLowerCase()) {
+                case "k" -> price *= 1_000;
+                case "m" -> price *= 1_000_000;
+                case "b" -> price *= 1_000_000_000;
+            }
+        }
+
+        if (price > maxPrice) return;
+        if (!filter.isBlank() && !name.toLowerCase().contains(filter.toLowerCase().trim())) return;
+
+        ClickEvent ce = findClick(msg);
+        if (ce == null || ce.getAction() != ClickEvent.Action.RUN_COMMAND) return;
+
+        String cmd = ce.getValue();
+        if (cmd.startsWith("/")) cmd = cmd.substring(1);
+
+        lastBuyMs = System.currentTimeMillis();
+        pending = 60; // wait up to 3s for the confirm screen
+        waited = 0;
+        mc.player.networkHandler.sendChatCommand(cmd);
+    }
+
+    private static ClickEvent findClick(Text t) {
+        ClickEvent c = t.getStyle().getClickEvent();
+        if (c != null) return c;
+        for (Text s : t.getSiblings()) {
+            c = findClick(s);
+            if (c != null) return c;
+        }
+        return null;
+    }
+
+    private static boolean tryConfirm(MinecraftClient mc) {
+        Screen s = mc.currentScreen;
+        if (s == null || mc.interactionManager == null || mc.player == null) return false;
+
+        // Chest-style GUI: find the slot whose item is named "Confirm"
+        if (s instanceof HandledScreen<?> hs) {
+            for (Slot sl : hs.getScreenHandler().slots) {
+                ItemStack st = sl.getStack();
+                if (!st.isEmpty() && st.getName().getString().toLowerCase().contains("confirm")) {
+                    mc.interactionManager.clickSlot(hs.getScreenHandler().syncId, sl.id, 0,
+                            SlotActionType.PICKUP, mc.player);
+                    return true;
+                }
+            }
+        }
+
+        // Regular screen with real buttons
+        for (ClickableWidget w : Screens.getButtons(s)) {
+            if (w instanceof ButtonWidget b && b.getMessage().getString().toLowerCase().contains("confirm")) {
+                b.onPress();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ---- config ----
+    private static Path cfgPath() {
+        return FabricLoader.getInstance().getConfigDir().resolve("autobuy.properties");
+    }
+
+    public static void save() {
+        Properties p = new Properties();
+        p.setProperty("enabled", String.valueOf(enabled));
+        p.setProperty("maxPrice", String.valueOf(maxPrice));
+        p.setProperty("filter", filter);
+        try (OutputStream o = new FileOutputStream(cfgPath().toFile())) {
+            p.store(o, "Auto Buy");
+        } catch (IOException ignored) {}
+    }
+
+    private static void load() {
+        File f = cfgPath().toFile();
+        if (!f.exists()) return;
+        Properties p = new Properties();
+        try (InputStream i = new FileInputStream(f)) {
+            p.load(i);
+            enabled = Boolean.parseBoolean(p.getProperty("enabled", "false"));
+            maxPrice = Double.parseDouble(p.getProperty("maxPrice", "1000000"));
+            filter = p.getProperty("filter", "");
+        } catch (Exception ignored) {}
+    }
+}

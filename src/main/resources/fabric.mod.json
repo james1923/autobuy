@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "autobuy",
+  "version": "1.0.0",
+  "name": "Auto Buy",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["autobuy.AutoBuyClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
