@@ -47,7 +47,7 @@ public class AutoBuyClient implements ClientModInitializer {
     }
 
     private static final Pattern LISTED = Pattern.compile(
-            "listed\\s+(\\d+)x\\s+(.+?)\\s+for\\s+\\$([\\d,\\.]+)\\s*([kKmMbB])?",
+                        "listed\\s+(?:(\\d+)x\\s+)?(.+?)\\s+for\\s+\\$([\\d,\\.]+)\\s*([kKmMbB])?",
             Pattern.CASE_INSENSITIVE);
 
     private static KeyBinding openKey;
@@ -131,7 +131,11 @@ public class AutoBuyClient implements ClientModInitializer {
             if (!on[i]) continue;
             String f = filters[i] == null ? "" : filters[i].toLowerCase().trim();
             if (f.isEmpty()) continue;
-            if (name.contains(f) && price <= maxPrices[i]) {
+                        boolean all = true;
+            for (String w : f.split("\\s+")) {
+                if (!name.contains(w)) { all = false; break; }
+            }
+            if (all && price <= maxPrices[i]) {
                 match = true;
                 break;
             }
